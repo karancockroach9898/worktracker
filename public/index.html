@@ -13,7 +13,7 @@
       background: #f0f2f5;
     }
     h2 { text-align: center; color: #222; }
-    .input-group { display: flex; gap: 10px; margin-bottom: 20px; }
+    .input-group { display: flex; gap: 10px; margin-bottom: 12px; }
     input {
       flex: 1;
       padding: 10px 12px;
@@ -29,7 +29,20 @@
       cursor: pointer;
       font-size: 14px;
     }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
     .add-btn { background: #2563eb; }
+    .history-bar {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .undo-btn, .redo-btn {
+      flex: 1;
+      background: #475569;
+    }
     .task-card {
       background: white;
       padding: 12px;
@@ -55,14 +68,38 @@
     <button type="button" class="add-btn" onclick="addTask()">Add</button>
   </div>
 
+  <div class="history-bar">
+    <button type="button" id="undoBtn" class="undo-btn" onclick="undoAction()" disabled>↩ Undo</button>
+    <button type="button" id="redoBtn" class="redo-btn" onclick="redoAction()" disabled>↪ Redo</button>
+  </div>
+
   <div id="taskList"></div>
 
   <script>
+    let tasksCache = [];
+    let undoStack = [];
+    let redoStack = [];
+    let isBusy = false;
+
+    function updateHistoryButtons() {
+      document.getElementById('undoBtn').disabled = isBusy || undoStack.length === 0;
+      document.getElementById('redoBtn').disabled = isBusy || redoStack.length === 0;
+    }
+
+    function replaceId(oldId, newId) {
+      [...undoStack, ...redoStack].forEach(item => {
+        if (item.id === oldId) item.id = newId;
+        if (item.task && item.task._id === oldId) item.task._id = newId;
+      });
+    }
+
     async function loadTasks() {
       try {
         const res = await fetch('/api/tasks');
         if (!res.ok) return;
         const tasks = await res.json();
+        tasksCache = tasks;
+
         const list = document.getElementById('taskList');
         list.innerHTML = '';
 
@@ -79,7 +116,7 @@
 
           const doneBtn = document.createElement('button');
           doneBtn.type = 'button';
-          doneBtn.textContent = task.done ? 'Undo' : 'Done';
+          doneBtn.textContent = task.done ? 'Unmark' : 'Done';
           doneBtn.className = 'done-btn';
           doneBtn.onclick = () => toggleTask(task._id);
 
@@ -96,7 +133,9 @@
           list.appendChild(card);
         });
       } catch (err) {
-        alert('Server se connect nahi ho pa raha! Browser mein http://localhost:3000 kholo aur Terminal mein node server.js chalao.');
+        alert('Server se connect nahi ho pa raha! Check karo server chal raha hai ya nahi.');
+      } finally {
+        updateHistoryButtons();
       }
     }
 
@@ -112,23 +151,93 @@
         });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
-          return alert('Save nahi hua: ' + (data.error || 'Galat URL khula hai! http://localhost:3000 kholo.'));
+          return alert('Save nahi hua: ' + (data.error || 'Server error'));
         }
+        const newTask = await res.json();
+        undoStack.push({ type: 'add', task: newTask });
+        redoStack = [];
         input.value = '';
-        loadTasks();
+        await loadTasks();
       } catch (err) {
-        alert('Server band hai ya galat URL khula hai! http://localhost:3000 kholo.');
+        alert('Server band hai ya network error hai.');
       }
     }
 
     async function toggleTask(id) {
       await fetch('/api/tasks/' + id, { method: 'PATCH' });
-      loadTasks();
+      undoStack.push({ type: 'toggle', id });
+      redoStack = [];
+      await loadTasks();
     }
 
     async function deleteTask(id) {
+      const task = tasksCache.find(t => t._id === id);
       await fetch('/api/tasks/' + id, { method: 'DELETE' });
-      loadTasks();
+      if (task) {
+        undoStack.push({ type: 'delete', task: { ...task } });
+        redoStack = [];
+      }
+      await loadTasks();
+    }
+
+    async function undoAction() {
+      if (isBusy || undoStack.length === 0) return;
+      isBusy = true;
+      updateHistoryButtons();
+
+      try {
+        const action = undoStack.pop();
+        if (action.type === 'add') {
+          await fetch('/api/tasks/' + action.task._id, { method: 'DELETE' });
+        } else if (action.type === 'toggle') {
+          await fetch('/api/tasks/' + action.id, { method: 'PATCH' });
+        } else if (action.type === 'delete') {
+          const res = await fetch('/api/tasks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: action.task.title })
+          });
+          const restored = await res.json();
+          if (action.task.done) {
+            await fetch('/api/tasks/' + restored._id, { method: 'PATCH' });
+          }
+          replaceId(action.task._id, restored._id);
+        }
+        redoStack.push(action);
+      } finally {
+        isBusy = false;
+        await loadTasks();
+      }
+    }
+
+    async function redoAction() {
+      if (isBusy || redoStack.length === 0) return;
+      isBusy = true;
+      updateHistoryButtons();
+
+      try {
+        const action = redoStack.pop();
+        if (action.type === 'add') {
+          const res = await fetch('/api/tasks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: action.task.title })
+          });
+          const restored = await res.json();
+          if (action.task.done) {
+            await fetch('/api/tasks/' + restored._id, { method: 'PATCH' });
+          }
+          replaceId(action.task._id, restored._id);
+        } else if (action.type === 'toggle') {
+          await fetch('/api/tasks/' + action.id, { method: 'PATCH' });
+        } else if (action.type === 'delete') {
+          await fetch('/api/tasks/' + action.task._id, { method: 'DELETE' });
+        }
+        undoStack.push(action);
+      } finally {
+        isBusy = false;
+        await loadTasks();
+      }
     }
 
     document.getElementById('taskInput').addEventListener('keypress', (e) => {
