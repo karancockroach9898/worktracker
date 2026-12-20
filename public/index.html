@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Daily Kaam Tracker</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 520px;
+      margin: 40px auto;
+      padding: 20px;
+      background: #f0f2f5;
+    }
+    h2 { text-align: center; color: #222; }
+    .input-group { display: flex; gap: 10px; margin-bottom: 20px; }
+    input {
+      flex: 1;
+      padding: 10px 12px;
+      font-size: 16px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+    }
+    button {
+      padding: 10px 14px;
+      border: none;
+      border-radius: 6px;
+      color: white;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .add-btn { background: #2563eb; }
+    .task-card {
+      background: white;
+      padding: 12px;
+      margin-bottom: 10px;
+      border-radius: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 2px 5px rgba(0,0,0,0.08);
+    }
+    .task-title { font-size: 16px; color: #333; }
+    .completed { text-decoration: line-through; color: #888; }
+    .actions { display: flex; gap: 6px; }
+    .done-btn { background: #16a34a; }
+    .delete-btn { background: #dc2626; }
+  </style>
+</head>
+<body>
+  <h2>Daily Kaam Tracker</h2>
+
+  <div class="input-group">
+    <input type="text" id="taskInput" placeholder="Aaj kya kaam karna hai?" />
+    <button type="button" class="add-btn" onclick="addTask()">Add</button>
+  </div>
+
+  <div id="taskList"></div>
+
+  <script>
+    async function loadTasks() {
+      try {
+        const res = await fetch('/api/tasks');
+        if (!res.ok) return;
+        const tasks = await res.json();
+        const list = document.getElementById('taskList');
+        list.innerHTML = '';
+
+        tasks.forEach(task => {
+          const card = document.createElement('div');
+          card.className = 'task-card';
+
+          const span = document.createElement('span');
+          span.textContent = task.title;
+          span.className = task.done ? 'task-title completed' : 'task-title';
+
+          const actions = document.createElement('div');
+          actions.className = 'actions';
+
+          const doneBtn = document.createElement('button');
+          doneBtn.type = 'button';
+          doneBtn.textContent = task.done ? 'Undo' : 'Done';
+          doneBtn.className = 'done-btn';
+          doneBtn.onclick = () => toggleTask(task._id);
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.textContent = 'Delete';
+          delBtn.className = 'delete-btn';
+          delBtn.onclick = () => deleteTask(task._id);
+
+          actions.appendChild(doneBtn);
+          actions.appendChild(delBtn);
+          card.appendChild(span);
+          card.appendChild(actions);
+          list.appendChild(card);
+        });
+      } catch (err) {
+        alert('Server se connect nahi ho pa raha! Browser mein http://localhost:3000 kholo aur Terminal mein node server.js chalao.');
+      }
+    }
+
+    async function addTask() {
+      const input = document.getElementById('taskInput');
+      if (!input.value.trim()) return alert('Pehle box mein kuch kaam likho!');
+
+      try {
+        const res = await fetch('/api/tasks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: input.value })
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          return alert('Save nahi hua: ' + (data.error || 'Galat URL khula hai! http://localhost:3000 kholo.'));
+        }
+        input.value = '';
+        loadTasks();
+      } catch (err) {
+        alert('Server band hai ya galat URL khula hai! http://localhost:3000 kholo.');
+      }
+    }
+
+    async function toggleTask(id) {
+      await fetch('/api/tasks/' + id, { method: 'PATCH' });
+      loadTasks();
+    }
+
+    async function deleteTask(id) {
+      await fetch('/api/tasks/' + id, { method: 'DELETE' });
+      loadTasks();
+    }
+
+    document.getElementById('taskInput').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') addTask();
+    });
+
+    loadTasks();
+  </script>
+</body>
+</html>
